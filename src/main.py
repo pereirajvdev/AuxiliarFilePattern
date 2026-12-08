@@ -83,6 +83,7 @@ def interpretar_portaria(arquivo, ano):
     tipo = partes[0] if partes else ""
     partes_nome = partes[1:]
     candidato = " - ".join(partes_nome).strip()
+    titulo_observacao = " - ".join(partes[1:]).strip() if len(partes) > 1 else titulo
     nome = ""
     secretaria = setores_ato[0] if setores_ato else ""
     secretaria_relotacao = ""
@@ -104,9 +105,9 @@ def interpretar_portaria(arquivo, ano):
         observacao = complemento
     else:
         # Para atos sem pessoa indicada no título, preserva o texto do título.
-        observacao = titulo
+        observacao = titulo_observacao or titulo
 
-    return numero, [f"{numero}/{ano}", nome, secretaria, secretaria_relotacao, observacao]
+    return numero, [f"{numero}/{ano}", tipo, nome, secretaria, secretaria_relotacao, observacao]
 
 
 def listar_excel(pasta):
@@ -145,7 +146,7 @@ def listar_excel(pasta):
     planilha = workbook.active
     planilha.title = f"Portarias {ano}"
     planilha.append([
-        "PORTARIA", "NOME", "SECRETARIA",
+        "PORTARIA", "TIPO", "NOME", "SECRETARIA",
         "SECRETARIA (SÓ PREENCHIDA EM RELOT.)", "OBSERVAÇÃO",
     ])
     for cell in planilha[1]:
@@ -157,23 +158,32 @@ def listar_excel(pasta):
             for linha in linhas:
                 planilha.append(linha)
         else:
-            planilha.append([f"{numero}/{ano}", "", "", "", ""])
+            planilha.append([f"{numero}/{ano}", "", "", "", "", ""])
 
     preenchimento_verde = PatternFill(fill_type="solid", fgColor="D9EAD3")
     preenchimento_vermelho = PatternFill(fill_type="solid", fgColor="F4CCCC")
+    preenchimento_amarelo = PatternFill(fill_type="solid", fgColor="FFF2CC")
+    for numero, linhas in por_numero.items():
+        if len(linhas) > 1:
+            # As linhas são geradas em ordem numérica, após o cabeçalho.
+            primeira_linha = numero + 1 + sum(
+                max(0, len(por_numero.get(n, [])) - 1)
+                for n in range(1, numero)
+            )
+            for indice in range(primeira_linha, primeira_linha + len(linhas)):
+                for celula in planilha[indice]:
+                    celula.fill = preenchimento_amarelo
+
     for linha in planilha.iter_rows(min_row=2):
         sem_conteudo = not any(celula.value for celula in linha[1:])
-        sem_nome = not linha[1].value
-        preenchimento = (
-            preenchimento_vermelho if sem_conteudo
-            else preenchimento_verde if sem_nome
-            else None
-        )
+        sem_nome = not linha[2].value
+        preenchimento = preenchimento_vermelho if sem_conteudo else preenchimento_verde if sem_nome else None
         if preenchimento:
             for celula in linha:
-                celula.fill = preenchimento
+                if not celula.fill.fill_type:
+                    celula.fill = preenchimento
 
-    for coluna, largura in {"A": 16, "B": 34, "C": 20, "D": 42, "E": 70}.items():
+    for coluna, largura in {"A": 16, "B": 24, "C": 34, "D": 20, "E": 42, "F": 70}.items():
         planilha.column_dimensions[coluna].width = largura
     planilha.freeze_panes = "A2"
     planilha.auto_filter.ref = planilha.dimensions
