@@ -1,4 +1,5 @@
 import sys
+import re
 from pathlib import Path
 
 
@@ -21,6 +22,9 @@ SETORES = {
     "SEPLAN",
     "SESMT",
     "SELTC",
+    # Siglas históricas encontradas nas portarias de 2009.
+    "SEMA",
+    "SIC",
 }
 
 def listar_arquivos(pasta):
@@ -30,9 +34,11 @@ def listar_arquivos(pasta):
     
         arquivo_saida = output_dir / "arquivos.txt"
     
+        # Percorre também as subpastas e grava caminhos relativos para
+        # distinguir arquivos com o mesmo nome em diretórios diferentes.
         arquivos = sorted(
-            arquivo.name
-            for arquivo in pasta.iterdir()
+            arquivo.relative_to(pasta).as_posix()
+            for arquivo in pasta.rglob("*")
             if arquivo.is_file()
         )
     
@@ -46,8 +52,8 @@ def listar_arquivos(pasta):
 def identificar_setor(nome_arquivo):
     nome = nome_arquivo.upper()
 
-    for setor in SETORES:
-        if setor in nome:
+    for setor in sorted(SETORES, key=len, reverse=True):
+        if re.search(rf"(?:^|[ -]){re.escape(setor)}(?:\s+\(\d+\))?$", Path(nome).stem):
             return setor
 
     return None
@@ -131,6 +137,7 @@ def main():
     if len(sys.argv) != 3:
         print("Uso:")
         print("  python src/main.py <pasta> listar")
+        print("  python src/main.py <pasta> --listar")
         print("  python src/main.py <pasta> organizar")
         print("  python src/main.py <pasta> verificar")
         sys.exit(1)
@@ -146,7 +153,7 @@ def main():
         print(f"Erro: o caminho informado não é uma pasta: {pasta}")
         sys.exit(1)
 
-    if modo == "listar":
+    if modo in {"listar", "--listar"}:
         listar_arquivos(pasta)
 
     elif modo == "organizar":
@@ -157,7 +164,7 @@ def main():
 
     else:
         print(f"Erro: modo inválido: {modo}")
-        print("Use 'listar' ou 'organizar'.")
+        print("Use 'listar', 'organizar' ou 'verificar'.")
         sys.exit(1)
 
 
