@@ -163,9 +163,7 @@ def listar_excel(pasta):
     planilha.freeze_panes = "A2"
     planilha.auto_filter.ref = planilha.dimensions
 
-    output_dir = Path(__file__).resolve().parent.parent / "output"
-    output_dir.mkdir(exist_ok=True)
-    arquivo_saida = output_dir / f"portarias_{ano}.xlsx"
+    arquivo_saida = pasta / "Portarias.xlsx"
     workbook.save(arquivo_saida)
     print(f"Concluído: planilha gerada para {ano}.")
     print(f"Arquivo gerado: {arquivo_saida}")
