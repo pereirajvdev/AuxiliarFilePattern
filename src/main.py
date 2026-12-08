@@ -5,6 +5,7 @@ from pathlib import Path
 try:
     from openpyxl import Workbook
     from openpyxl.styles import Font
+    from openpyxl.styles import PatternFill
 except ImportError:
     Workbook = None
 
@@ -157,6 +158,20 @@ def listar_excel(pasta):
                 planilha.append(linha)
         else:
             planilha.append([f"{numero}/{ano}", "", "", "", ""])
+
+    preenchimento_verde = PatternFill(fill_type="solid", fgColor="D9EAD3")
+    preenchimento_vermelho = PatternFill(fill_type="solid", fgColor="F4CCCC")
+    for linha in planilha.iter_rows(min_row=2):
+        sem_conteudo = not any(celula.value for celula in linha[1:])
+        sem_nome = not linha[1].value
+        preenchimento = (
+            preenchimento_vermelho if sem_conteudo
+            else preenchimento_verde if sem_nome
+            else None
+        )
+        if preenchimento:
+            for celula in linha:
+                celula.fill = preenchimento
 
     for coluna, largura in {"A": 16, "B": 34, "C": 20, "D": 42, "E": 70}.items():
         planilha.column_dimensions[coluna].width = largura
