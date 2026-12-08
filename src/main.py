@@ -100,6 +100,11 @@ def interpretar_portaria(arquivo, ano):
         "nomeação", "nomeacao", "exoneração", "exoneracao", "relotação",
         "ferias prêmio", "férias prêmio", "licença saúde", "licenca saude",
         "função gratificada", "funcao gratificada",
+        "licença sem remuneração", "licenca sem remuneracao",
+        "licença doença família", "licenca doenca familia",
+        "abono de permanência", "abono de permanencia",
+        "pensão", "pensao", "disponibilização", "disponibilizacao",
+        "reenquadramento",
     } and candidato:
         nome = candidato
         observacao = complemento
