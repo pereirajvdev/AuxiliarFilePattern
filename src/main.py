@@ -2,6 +2,12 @@ import sys
 import re
 from pathlib import Path
 
+try:
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+except ImportError:
+    Workbook = None
+
 
 SETORES = {
     "SEMS",
@@ -22,6 +28,7 @@ SETORES = {
     "SEPLAN",
     "SESMT",
     "SELTC",
+    "SEG",
     # Siglas históricas encontradas nas portarias de 2009.
     "SEMA",
     "SIC",
@@ -48,6 +55,120 @@ def listar_arquivos(pasta):
     
         print(f"Concluído: {len(arquivos)} arquivos encontrados.")
         print(f"Arquivo gerado: {arquivo_saida}")
+
+
+def interpretar_portaria(arquivo, ano):
+    """Extrai os campos disponíveis no padrão dos nomes dos arquivos."""
+    stem = arquivo.stem
+    match = re.search(
+        r"portaria\s*n[ºo°.]?\s*(\d+)\s*[-/]\s*(\d{4})",
+        stem,
+        re.IGNORECASE,
+    )
+    if not match or match.group(2) != ano:
+        return None
+
+    numero = int(match.group(1))
+    titulo = stem[match.end():].strip(" -_")
+    partes = [parte.strip() for parte in titulo.split(" - ") if parte.strip()]
+    complemento = ""
+    if partes and partes[-1].casefold() in {"conversão", "descanso"}:
+        complemento = partes.pop()
+    setores = {setor.casefold(): setor for setor in SETORES}
+    setores_ato = []
+    while partes and partes[-1].casefold() in setores:
+        setores_ato.insert(0, setores[partes.pop().casefold()])
+
+    tipo = partes[0] if partes else ""
+    partes_nome = partes[1:]
+    candidato = " - ".join(partes_nome).strip()
+    nome = ""
+    secretaria = setores_ato[0] if setores_ato else ""
+    secretaria_relotacao = ""
+    observacao = ""
+
+    if tipo.casefold().startswith("relota"):
+        secretaria = setores_ato[0] if setores_ato else ""
+        secretaria_relotacao = setores_ato[1] if len(setores_ato) > 1 else ""
+        if candidato:
+            nome = candidato
+        else:
+            observacao = titulo
+    elif tipo.casefold() in {
+        "nomeação", "nomeacao", "exoneração", "exoneracao", "relotação",
+        "ferias prêmio", "férias prêmio", "licença saúde", "licenca saude",
+        "função gratificada", "funcao gratificada",
+    } and candidato:
+        nome = candidato
+        observacao = complemento
+    else:
+        # Para atos sem pessoa indicada no título, preserva o texto do título.
+        observacao = titulo
+
+    return numero, [f"{numero}/{ano}", nome, secretaria, secretaria_relotacao, observacao]
+
+
+def listar_excel(pasta):
+    if Workbook is None:
+        print("Erro: o modo --listar-excel requer a biblioteca openpyxl.")
+        print("Instale com: python -m pip install openpyxl")
+        sys.exit(1)
+
+    ano = pasta.name
+    if not re.fullmatch(r"\d{4}", ano):
+        anos_encontrados = {
+            match.group(1)
+            for arquivo in pasta.rglob("*")
+            if arquivo.is_file()
+            for match in re.finditer(r"portaria\s*n[ºo°.]?\s*\d+\s*[-/]\s*(\d{4})", arquivo.stem, re.IGNORECASE)
+        }
+        if len(anos_encontrados) != 1:
+            print("Erro: não foi possível identificar um único ano nas portarias ou no nome da pasta.")
+            sys.exit(1)
+        ano = anos_encontrados.pop()
+
+    por_numero = {}
+    for arquivo in pasta.rglob("*"):
+        if not arquivo.is_file():
+            continue
+        registro = interpretar_portaria(arquivo, ano)
+        if registro:
+            numero, linha = registro
+            por_numero.setdefault(numero, []).append(linha)
+
+    if not por_numero:
+        print(f"Erro: nenhuma portaria de {ano} encontrada em {pasta}.")
+        sys.exit(1)
+
+    workbook = Workbook()
+    planilha = workbook.active
+    planilha.title = f"Portarias {ano}"
+    planilha.append([
+        "PORTARIA", "NOME", "SECRETARIA",
+        "SECRETARIA (SÓ PREENCHIDA EM RELOT.)", "OBSERVAÇÃO",
+    ])
+    for cell in planilha[1]:
+        cell.font = Font(bold=True)
+
+    for numero in range(1, max(por_numero) + 1):
+        linhas = por_numero.get(numero)
+        if linhas:
+            for linha in linhas:
+                planilha.append(linha)
+        else:
+            planilha.append([f"{numero}/{ano}", "", "", "", ""])
+
+    for coluna, largura in {"A": 16, "B": 34, "C": 20, "D": 42, "E": 70}.items():
+        planilha.column_dimensions[coluna].width = largura
+    planilha.freeze_panes = "A2"
+    planilha.auto_filter.ref = planilha.dimensions
+
+    output_dir = Path(__file__).resolve().parent.parent / "output"
+    output_dir.mkdir(exist_ok=True)
+    arquivo_saida = output_dir / f"portarias_{ano}.xlsx"
+    workbook.save(arquivo_saida)
+    print(f"Concluído: planilha gerada para {ano}.")
+    print(f"Arquivo gerado: {arquivo_saida}")
 
 def identificar_setor(nome_arquivo):
     nome = nome_arquivo.upper()
@@ -138,6 +259,7 @@ def main():
         print("Uso:")
         print("  python src/main.py <pasta> listar")
         print("  python src/main.py <pasta> --listar")
+        print("  python src/main.py <pasta> --listar-excel")
         print("  python src/main.py <pasta> organizar")
         print("  python src/main.py <pasta> verificar")
         sys.exit(1)
@@ -155,6 +277,9 @@ def main():
 
     if modo in {"listar", "--listar"}:
         listar_arquivos(pasta)
+
+    elif modo == "--listar-excel":
+        listar_excel(pasta)
 
     elif modo == "organizar":
         organizar_arquivos(pasta)
