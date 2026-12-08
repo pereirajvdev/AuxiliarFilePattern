@@ -73,7 +73,10 @@ def interpretar_portaria(arquivo, ano):
     titulo = stem[match.end():].strip(" -_")
     partes = [parte.strip() for parte in titulo.split(" - ") if parte.strip()]
     complemento = ""
-    if partes and partes[-1].casefold() in {"conversão", "descanso"}:
+    if partes and (
+        partes[-1].casefold() in {"conversão", "descanso"}
+        or re.fullmatch(r"FG\s*\d+", partes[-1], re.IGNORECASE)
+    ):
         complemento = partes.pop()
     setores = {setor.casefold(): setor for setor in SETORES}
     setores_ato = []
@@ -96,6 +99,51 @@ def interpretar_portaria(arquivo, ano):
             nome = candidato
         else:
             observacao = titulo
+    elif tipo.casefold() == "tornar sem efeito":
+        texto = " - ".join(partes[1:]).strip()
+        match_nome = re.search(r"nomea[cç][aã]o\s+(.+?)\s+cargo\b", texto, re.IGNORECASE)
+        if not match_nome:
+            match_nome = re.search(
+                r"nomea[cç][aã]o\s+(.+?)\s+fiscal\s+de\s+transporte\b",
+                texto,
+                re.IGNORECASE,
+            )
+        if match_nome:
+            nome = match_nome.group(1).strip(" -")
+        elif " - " in texto:
+            nome = texto.rsplit(" - ", 1)[-1].strip()
+        else:
+            observacao = titulo_observacao or titulo
+    elif tipo.casefold() == "retificação":
+        texto = " - ".join(partes[1:]).strip()
+        match_nome = re.search(r"nome\s+da\s+(.+)$", texto, re.IGNORECASE)
+        if not match_nome:
+            match_nome = re.search(
+                r"\bport(?:aria)?\s*\d+(?:\s+\d{4})?\s*-?\s*(.+)$",
+                texto,
+                re.IGNORECASE,
+            )
+        nome_candidato = match_nome.group(1).strip(" -") if match_nome else ""
+        if nome_candidato and not re.search(r"\b(asg|classifica[cç][aã]o)\b", nome_candidato, re.IGNORECASE):
+            nome = nome_candidato
+        else:
+            observacao = titulo_observacao or titulo
+    elif tipo.casefold() == "designação" and candidato:
+        match_nome = re.match(r"(.+?)\s*\((.+)\)$", candidato)
+        if match_nome:
+            nome = match_nome.group(1).strip()
+            observacao = match_nome.group(2).strip()
+        else:
+            nome = candidato
+    elif tipo.casefold() == "comissão":
+        texto = titulo_observacao or titulo
+        match_nome = re.search(r"desi(?:gnar|ganr)\s+(.+?)\s+empenho\b", texto, re.IGNORECASE)
+        if not match_nome:
+            match_nome = re.search(r"nomeia\s+substitutos\s+(.+)$", texto, re.IGNORECASE)
+        if match_nome:
+            nome = match_nome.group(1).strip(" -")
+        else:
+            observacao = texto
     elif tipo.casefold() in {
         "nomeação", "nomeacao", "exoneração", "exoneracao", "relotação",
         "ferias prêmio", "férias prêmio", "licença saúde", "licenca saude",
@@ -105,6 +153,13 @@ def interpretar_portaria(arquivo, ano):
         "abono de permanência", "abono de permanencia",
         "pensão", "pensao", "disponibilização", "disponibilizacao",
         "reenquadramento",
+        "demissão", "demissao", "licença gestação", "licenca gestacao",
+        "licença por acidente de trabalho", "licenca por acidente de trabalho",
+        "apostilamento", "interrupção de licença sem remuneração",
+        "interrupcao de licenca sem remuneracao", "licença remunerada",
+        "licenca remunerada", "repreensão", "repreensao",
+        "reintegração", "reintegracao", "readaptação", "readaptacao",
+        "afastamento temporário", "afastamento temporario",
     } and candidato:
         nome = candidato
         observacao = complemento
