@@ -33,6 +33,11 @@ SETORES = {
     # Siglas históricas encontradas nas portarias de 2009.
     "SEMA",
     "SIC",
+    # Siglas presentes nas portarias de 2008.
+    "SEMASCAD",
+    "SEDES",
+    "SEMEAR",
+    "SEMMA",
 }
 
 def listar_arquivos(pasta):
@@ -93,9 +98,26 @@ def interpretar_portaria(arquivo, ano):
     observacao = ""
 
     if tipo.casefold().startswith("relota"):
-        secretaria = setores_ato[0] if setores_ato else ""
-        secretaria_relotacao = setores_ato[1] if len(setores_ato) > 1 else ""
-        if candidato:
+        # Algumas relotações informam a origem e o destino no próprio texto
+        # ("da SARH para SELT"), enquanto outras repetem as siglas no fim.
+        transferencia = re.search(
+            r"\bda\s+([A-Za-z]+)\s+para\s+([A-Za-z]+)\b",
+            " - ".join(partes_nome),
+            re.IGNORECASE,
+        )
+        if transferencia:
+            origem, destino = (sigla.upper() for sigla in transferencia.groups())
+            secretaria = setores.get(origem.casefold(), origem)
+            secretaria_relotacao = setores.get(destino.casefold(), destino)
+            nome = re.sub(
+                r"\s*-?\s*da\s+[A-Za-z]+\s+para\s+[A-Za-z]+\s*$",
+                "",
+                " - ".join(partes_nome),
+                flags=re.IGNORECASE,
+            ).strip(" -")
+        elif candidato:
+            secretaria = setores_ato[0] if setores_ato else ""
+            secretaria_relotacao = setores_ato[1] if len(setores_ato) > 1 else ""
             nome = candidato
         else:
             observacao = titulo
@@ -144,6 +166,19 @@ def interpretar_portaria(arquivo, ano):
             nome = match_nome.group(1).strip(" -")
         else:
             observacao = texto
+    elif tipo.casefold().startswith("licença para atividade política"):
+        # Nesses títulos, o cargo fica entre o nome e a secretaria.
+        # O nome é o primeiro bloco depois do tipo do ato.
+        nome = partes[1] if len(partes) > 1 else ""
+        if not nome:
+            observacao = titulo_observacao or titulo
+    elif tipo.casefold().startswith("aposentadoria"):
+        # Os títulos seguem o padrão tipo do ato - nome - secretaria.
+        if candidato:
+            nome = candidato
+            observacao = complemento
+        else:
+            observacao = titulo_observacao or titulo
     elif tipo.casefold() in {
         "nomeação", "nomeacao", "exoneração", "exoneracao", "relotação",
         "ferias prêmio", "férias prêmio", "licença saúde", "licenca saude",
@@ -176,23 +211,26 @@ def listar_excel(pasta):
         print("Instale com: python -m pip install openpyxl")
         sys.exit(1)
 
-    ano = pasta.name
-    if not re.fullmatch(r"\d{4}", ano):
-        anos_encontrados = {
+    ano_pasta = re.search(r"\d{4}", pasta.name)
+    anos_encontrados = {ano_pasta.group(0)} if ano_pasta else set()
+    arquivos = [arquivo for arquivo in pasta.rglob("*") if arquivo.is_file()]
+    if not anos_encontrados:
+        anos_encontrados.update(
             match.group(1)
-            for arquivo in pasta.rglob("*")
-            if arquivo.is_file()
-            for match in re.finditer(r"portaria\s*n[ºo°.]?\s*\d+\s*[-/]\s*(\d{4})", arquivo.stem, re.IGNORECASE)
-        }
-        if len(anos_encontrados) != 1:
-            print("Erro: não foi possível identificar um único ano nas portarias ou no nome da pasta.")
-            sys.exit(1)
-        ano = anos_encontrados.pop()
+            for arquivo in arquivos
+            for match in re.finditer(
+                r"portaria\s*n[ºo°.]?\s*\d+\s*[-/]\s*(\d{4})",
+                arquivo.stem,
+                re.IGNORECASE,
+            )
+        )
+    if len(anos_encontrados) != 1:
+        print("Erro: não foi possível identificar um único ano nas portarias ou no nome da pasta.")
+        sys.exit(1)
+    ano = anos_encontrados.pop()
 
     por_numero = {}
-    for arquivo in pasta.rglob("*"):
-        if not arquivo.is_file():
-            continue
+    for arquivo in arquivos:
         registro = interpretar_portaria(arquivo, ano)
         if registro:
             numero, linha = registro
