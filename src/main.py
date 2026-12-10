@@ -182,6 +182,7 @@ def interpretar_portaria(arquivo, ano):
     elif tipo.casefold() in {
         "nomeação", "nomeacao", "exoneração", "exoneracao", "relotação",
         "ferias prêmio", "férias prêmio", "licença saúde", "licenca saude",
+        "licença adoção", "licenca adocao",
         "função gratificada", "funcao gratificada",
         "licença sem remuneração", "licenca sem remuneracao",
         "licença doença família", "licenca doenca familia",
