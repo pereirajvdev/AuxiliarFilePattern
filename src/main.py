@@ -85,8 +85,24 @@ def interpretar_portaria(arquivo, ano):
         complemento = partes.pop()
     setores = {setor.casefold(): setor for setor in SETORES}
     setores_ato = []
-    while partes and partes[-1].casefold() in setores:
-        setores_ato.insert(0, setores[partes.pop().casefold()])
+    partes_sem_setor = partes[:1]
+    padrao_setor_final = re.compile(
+        r"\s*\(\s*([A-Za-z]+)\s*\)$",
+        re.IGNORECASE,
+    )
+    for parte in partes[1:]:
+        chave = parte.strip().strip("()").casefold()
+        if chave in setores:
+            setores_ato.append(setores[chave])
+            continue
+        sufixo_setor = padrao_setor_final.search(parte)
+        setor_final = sufixo_setor.group(1) if sufixo_setor else None
+        if setor_final and setor_final.casefold() in setores:
+            setores_ato.append(setores[setor_final.casefold()])
+            parte = parte[:sufixo_setor.start()].strip(" -")
+        if parte:
+            partes_sem_setor.append(parte)
+    partes = partes_sem_setor
 
     tipo = partes[0] if partes else ""
     partes_nome = partes[1:]
@@ -102,7 +118,7 @@ def interpretar_portaria(arquivo, ano):
         # ("da SARH para SELT"), enquanto outras repetem as siglas no fim.
         transferencia = re.search(
             r"\bda\s+([A-Za-z]+)\s+para\s+([A-Za-z]+)\b",
-            " - ".join(partes_nome),
+            titulo,
             re.IGNORECASE,
         )
         if transferencia:
@@ -151,8 +167,12 @@ def interpretar_portaria(arquivo, ano):
         else:
             observacao = titulo_observacao or titulo
     elif tipo.casefold() == "designação" and candidato:
+        cargo_antes_nome = re.match(r"^Diretor\s+Dmtt\s*-\s*(.+)$", candidato, re.IGNORECASE)
         match_nome = re.match(r"(.+?)\s*\((.+)\)$", candidato)
-        if match_nome:
+        if cargo_antes_nome:
+            nome = cargo_antes_nome.group(1).strip()
+            observacao = "Diretor Dmtt"
+        elif match_nome:
             nome = match_nome.group(1).strip()
             observacao = match_nome.group(2).strip()
         else:
@@ -170,6 +190,7 @@ def interpretar_portaria(arquivo, ano):
         # Nesses títulos, o cargo fica entre o nome e a secretaria.
         # O nome é o primeiro bloco depois do tipo do ato.
         nome = partes[1] if len(partes) > 1 else ""
+        observacao = " - ".join(partes[2:])
         if not nome:
             observacao = titulo_observacao or titulo
     elif tipo.casefold().startswith("aposentadoria"):
@@ -202,6 +223,69 @@ def interpretar_portaria(arquivo, ano):
     else:
         # Para atos sem pessoa indicada no título, preserva o texto do título.
         observacao = titulo_observacao or titulo
+
+    # Títulos de nomeação coletiva e alguns cargos sem separador explícito
+    # não indicam uma pessoa no campo Nome.
+    if nome and re.match(r"^\d+\s+(?:professores?|dentistas)\b", nome, re.IGNORECASE):
+        observacao = " - ".join(item for item in (observacao, nome) if item)
+        nome = ""
+    elif nome:
+        cargo_embutido = re.search(
+            r"(?:^|\s+)(Diretor\s+Dmtt|M[eé]dico-\s*Ginecologista)$",
+            nome,
+            re.IGNORECASE,
+        )
+        if cargo_embutido:
+            observacao = " - ".join(
+                item for item in (observacao, cargo_embutido.group(1)) if item
+            )
+            nome = nome[:cargo_embutido.start()].strip()
+
+    # " - " separa campos no nome do arquivo e nunca deve permanecer no
+    # campo Nome. Sem secretaria identificada, o texto dividido vai para
+    # ObservaÃ§Ã£o; com secretaria, o primeiro bloco Ã© o nome e o restante
+    # vira observaÃ§Ã£o.
+    if tipo.casefold().startswith("retifica"):
+        texto_retificacao = " - ".join(partes[1:]).strip()
+        padroes_retificacao = (
+            r"aposentadoria\s+a\s+(.+?)(?:\s*-\s*(?:lei|cargo|proventos)\b.*)?$",
+            r"nome\s+da\s+(.+)$",
+            r"admiss(?:ao|\u00e3o)\s+de\s+(.+)$",
+            r"fun[c\u00e7][a\u00e3]o\s+de\s+(?:eng\s+resp\s+)?(.+)$",
+            r"f[e\u00e9]rias\s+pr[e\u00ea]mio\s+(.+)$",
+        )
+        captura = next(
+            (m for padrao in padroes_retificacao
+             if (m := re.search(padrao, texto_retificacao, re.IGNORECASE))),
+            None,
+        )
+        blocos = [p for p in partes[1:] if p.strip()]
+        if captura:
+            nome = captura.group(1).strip(" -")
+            observacao = texto_retificacao[:captura.start()].strip(" -")
+        elif blocos:
+            nome = blocos[-1].strip(" -")
+            observacao = " - ".join(blocos[:-1]).strip(" -")
+
+    if tipo.casefold() == "tornar sem efeito":
+        texto_efeito = " - ".join(partes[1:]).strip()
+        captura = re.search(
+            r"(?:concedeu\s+.+?\s+a|nomeou)\s+(.+)$",
+            texto_efeito,
+            re.IGNORECASE,
+        )
+        if captura:
+            nome = captura.group(1).strip(" -")
+            observacao = texto_efeito[:captura.start()].strip(" -")
+
+    if " - " in nome:
+        blocos_nome = [bloco.strip() for bloco in nome.split(" - ") if bloco.strip()]
+        nome = blocos_nome[0] if blocos_nome else ""
+        complemento_nome = " - ".join(blocos_nome[1:])
+        if complemento_nome:
+            observacao = " - ".join(
+                item for item in (observacao, complemento_nome) if item
+            )
 
     return numero, [f"{numero}/{ano}", tipo, nome, secretaria, secretaria_relotacao, observacao]
 
@@ -288,7 +372,12 @@ def listar_excel(pasta):
     planilha.auto_filter.ref = planilha.dimensions
 
     arquivo_saida = pasta / "Portarias.xlsx"
-    workbook.save(arquivo_saida)
+    try:
+        workbook.save(arquivo_saida)
+    except PermissionError:
+        arquivo_saida = pasta / "Portarias_corrigida.xlsx"
+        workbook.save(arquivo_saida)
+        print("Aviso: Portarias.xlsx estÃ¡ aberto ou sem permissÃ£o; foi salva uma cÃ³pia corrigida.")
     print(f"Concluído: planilha gerada para {ano}.")
     print(f"Arquivo gerado: {arquivo_saida}")
 
@@ -376,6 +465,43 @@ def organizar_arquivos(pasta):
     if sem_setor:
         print(f"Arquivos sem setor identificado: {sem_setor}")    
 
+def desagrupar_arquivos(pasta):
+    """Move os arquivos das subpastas para a pasta informada."""
+    arquivos = sorted(
+        (arquivo for arquivo in pasta.rglob("*") if arquivo.is_file()),
+        key=lambda arquivo: str(arquivo).casefold(),
+    )
+    movidos = 0
+
+    for arquivo in arquivos:
+        if arquivo.parent == pasta:
+            continue
+
+        destino = pasta / arquivo.name
+        if destino.exists():
+            base, extensao = arquivo.stem, arquivo.suffix
+            indice = 1
+            while destino.exists():
+                destino = pasta / f"{base} ({indice}){extensao}"
+                indice += 1
+
+        arquivo.rename(destino)
+        print(f"{arquivo.relative_to(pasta)} -> {destino.name}")
+        movidos += 1
+
+    # Remove diretórios que ficaram vazios, começando pelos mais internos.
+    for subpasta in sorted(
+        (item for item in pasta.rglob("*") if item.is_dir()),
+        key=lambda item: len(item.parts),
+        reverse=True,
+    ):
+        try:
+            subpasta.rmdir()
+        except OSError:
+            pass
+
+    print(f"Concluído: {movidos} arquivos movidos para {pasta}.")
+
 def main():
     if len(sys.argv) != 3:
         print("Uso:")
@@ -383,6 +509,7 @@ def main():
         print("  python src/main.py <pasta> --listar")
         print("  python src/main.py <pasta> --listar-excel")
         print("  python src/main.py <pasta> organizar")
+        print("  python src/main.py <pasta> --desagrupar")
         print("  python src/main.py <pasta> verificar")
         sys.exit(1)
 
@@ -405,6 +532,9 @@ def main():
 
     elif modo == "organizar":
         organizar_arquivos(pasta)
+
+    elif modo == "--desagrupar":
+        desagrupar_arquivos(pasta)
 
     elif modo == "verificar":
         verificar_arquivos(pasta)
